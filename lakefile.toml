@@ -1,0 +1,10 @@
+name = "PEG"
+version = "0.1.0"
+defaultTargets = ["peg"]
+
+[[lean_lib]]
+name = "PEG"
+
+[[lean_exe]]
+name = "peg"
+root = "Main"
