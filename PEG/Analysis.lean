@@ -127,6 +127,10 @@ theorem parses_simulation [G : Grammar] {e} {x} {simulated} {concrete} :
       obtain rfl : simulated = 1 := Outcome.SimulatesNonempty hout
       rw [hex.1]
       exact Simulation.term_success
+    case term_empty_fail =>
+      obtain rfl : simulated = f := Outcome.SimulatesNone.mp hout
+      rw [hex.1]
+      exact Simulation.term_fail
     case term_fail a =>
       obtain rfl : simulated = f := Outcome.SimulatesNone.mp hout
       rw [hex.1]
@@ -214,5 +218,7 @@ theorem parses_simulation [G : Grammar] {e} {x} {simulated} {concrete} :
         obtain rfl : simulated = 1 := Outcome.SimulatesNonempty hout
         exact Simulation.star_repetition Outcome.success1
           (@ih₁ e' ((h :: t) ++ x₂ ++ y) 1 (Outcome.Simulates1.mpr ⟨h, t, rfl⟩) rfl)
+
+infixl:30 " ⇀ " => Simulation
 
 end PEG

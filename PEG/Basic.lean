@@ -1,4 +1,5 @@
 import PEG.Util
+import PEG.FromMathlib
 
 namespace PEG
 
@@ -47,8 +48,8 @@ inductive Parses [G : Grammar] :
   ParsingExpr × List Terminal → Option (List Terminal) → Prop
   | empty {x : List Terminal} : Parses (.empty, x) (.some [])
   | term_success {a} {x} : Parses (.term a, a :: x) [a]
-  | term_fail {a b} {x} : a ≠ b → Parses (.term a, []) .none →
-      Parses (.term a, b :: x) .none
+  | term_empty_fail {a} : Parses (.term a, []) .none
+  | term_fail {a b} {x} : a ≠ b → Parses (.term a, b :: x) .none
   | nonterm {A} {e} {x} {o} : A ← e ∈ G → Parses (e, x) o →
       Parses (.nonterm A, x) o
   | seq_success {e₁ e₂} {x₁ x₂ y} : Parses (e₁, x₁ ++ x₂ ++ y) (.some x₁) →
@@ -214,6 +215,7 @@ theorem parses_unique : Parses (e, x) o → Parses (e, x) o' →
   induction hy generalizing e x o'
   case empty => grind [Parses]
   case term_success => grind [Parses]
+  case term_empty_fail => grind [Parses]
   case term_fail => grind [Parses]
   case nonterm A e' x' o hRule hParses ih =>
     cases hy'
@@ -348,5 +350,116 @@ partial def computeParses (G : Grammar) (e : ParsingExpr) (x : List Terminal) :
     | .some _ => .none
     | .none => .some []
 
+section ExpressionSet
+
+def ParsingExpr.IsSubexpressionImmediate : ParsingExpr → ParsingExpr → Prop
+  | e, .seq e₁ e₂ => e = e₁ ∨ e = e₂
+  | e, .choice e₁ e₂ => e = e₁ ∨ e = e₂
+  | e, .star e' => e = e'
+  | e, .not e' => e = e'
+  | _, _ => False
+
+private def ParsingExpr.decideIsSubexpressionImmediate (e₁ e₂ : ParsingExpr) :
+  Decidable (e₁.IsSubexpressionImmediate e₂) := match e₂ with
+     | .empty => isFalse (by simp_all [ParsingExpr.IsSubexpressionImmediate])
+     | .term a => isFalse (by simp [ParsingExpr.IsSubexpressionImmediate])
+     | .nonterm A => isFalse (by simp [ParsingExpr.IsSubexpressionImmediate])
+     | .seq e₁' e₂' =>
+       if h₁ : e₁ = e₁'
+       then isTrue (Or.inl h₁)
+       else if h₂ : e₁ = e₂'
+         then isTrue (Or.inr h₂)
+         else isFalse (by simp [ParsingExpr.IsSubexpressionImmediate]; grind)
+      | .choice e₁' e₂' =>
+       if h₁ : e₁ = e₁'
+       then isTrue (Or.inl h₁)
+       else if h₂ : e₁ = e₂'
+         then isTrue (Or.inr h₂)
+         else isFalse (by simp [ParsingExpr.IsSubexpressionImmediate]; grind)
+      | .star e' =>
+        if h : e₁ = e'
+        then isTrue h
+        else isFalse (by simp [ParsingExpr.IsSubexpressionImmediate]; grind)
+      | .not e' =>
+        if h : e₁ = e'
+        then isTrue h
+        else isFalse (by simp [ParsingExpr.IsSubexpressionImmediate]; grind)
+
+
+instance : DecidableRel ParsingExpr.IsSubexpressionImmediate :=
+  ParsingExpr.decideIsSubexpressionImmediate
+
+def ParsingExpr.IsSubexpression : ParsingExpr → ParsingExpr → Prop :=
+  Relation.ReflTransGen ParsingExpr.IsSubexpressionImmediate
+
+def ParsingExpr.decideIsSubexpression (e₁ e₂ : ParsingExpr) :
+    Decidable (e₁.IsSubexpression e₂) :=
+  if hne : e₁ = e₂ then
+    isTrue (hne ▸ Relation.ReflTransGen.refl)
+  else match e₂ with
+    | .empty => isFalse (by
+        intro h; cases h with
+        | refl => exact hne rfl
+        | tail _ step => exact step)
+    | .term _ => isFalse (by
+        intro h; cases h with
+        | refl => exact hne rfl
+        | tail _ step => exact step)
+    | .nonterm _ => isFalse (by
+        intro h; cases h with
+        | refl => exact hne rfl
+        | tail _ step => exact step)
+    | .seq e₁' e₂' =>
+      match e₁.decideIsSubexpression e₁' with
+      | isTrue h₁ => isTrue (h₁.tail (Or.inl rfl))
+      | isFalse h₁ => match e₁.decideIsSubexpression e₂' with
+        | isTrue h₂ => isTrue (h₂.tail (Or.inr rfl))
+        | isFalse h₂ => isFalse (by
+            intro h; cases h with
+            | refl => exact hne rfl
+            | tail h' step =>
+              simp [IsSubexpressionImmediate] at step
+              rcases step with rfl | rfl
+              · exact h₁ h'
+              · exact h₂ h')
+    | .choice e₁' e₂' =>
+      match e₁.decideIsSubexpression e₁' with
+      | isTrue h₁ => isTrue (h₁.tail (Or.inl rfl))
+      | isFalse h₁ => match e₁.decideIsSubexpression e₂' with
+        | isTrue h₂ => isTrue (h₂.tail (Or.inr rfl))
+        | isFalse h₂ => isFalse (by
+            intro h; cases h with
+            | refl => exact hne rfl
+            | tail h' step =>
+              simp [IsSubexpressionImmediate] at step
+              rcases step with rfl | rfl
+              · exact h₁ h'
+              · exact h₂ h')
+    | .star e' =>
+      match e₁.decideIsSubexpression e' with
+      | isTrue h₁ => isTrue (h₁.tail rfl)
+      | isFalse h₁ => isFalse (by
+          intro h; cases h with
+          | refl => exact hne rfl
+          | tail h' step =>
+            simp [IsSubexpressionImmediate] at step
+            exact h₁ (step ▸ h'))
+    | .not e' =>
+      match e₁.decideIsSubexpression e' with
+      | isTrue h₁ => isTrue (h₁.tail rfl)
+      | isFalse h₁ => isFalse (by
+          intro h; cases h with
+          | refl => exact hne rfl
+          | tail h' step =>
+            simp [IsSubexpressionImmediate] at step
+            exact h₁ (step ▸ h'))
+
+instance : DecidableRel ParsingExpr.IsSubexpression :=
+  ParsingExpr.decideIsSubexpression
+
+def Grammar.InExpressionSet (G : Grammar) (e : ParsingExpr) : Prop :=
+  (∃ A e', A ← e' ∈ G ∧ e.IsSubexpression e') ∨ e.IsSubexpression G.start
+
+end ExpressionSet
 
 end PEG
