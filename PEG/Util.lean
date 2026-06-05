@@ -9,7 +9,7 @@ theorem List.removePrefix_correct [DecidableEq α] {x pre : List α} :
    pre <+: x → pre ++ (x.removePrefix pre) = x := by
      intro hprefix
      induction x generalizing pre
-     case nil => grind [removePrefix]
+     case nil => simp [List.prefix_nil] at hprefix; simp [removePrefix, hprefix]
      case cons hd tl ih =>
        cases pre
        case nil => simp [removePrefix]

@@ -16,7 +16,6 @@ inductive ParsingExpr
   | not : ParsingExpr → ParsingExpr
   deriving DecidableEq, Repr
 
-
 structure Rule where
   nt : Nonterminal
   expr : ParsingExpr
@@ -136,8 +135,9 @@ theorem parses_prefix : Parses (e, x) (.some y) → y <+: x := by
   induction hParses generalizing e x
   all_goals grind [Parses]
 
+@[grind =>]
 theorem Grammar.rule_unique {e₁ e₂ : ParsingExpr} {A : Nonterminal} :
-  A ← e₁ ∈ G → A ← e₂ ∈ G → e₁ = e₂ := by
+  (A ← e₁ ∈ G) → (A ← e₂ ∈ G) → e₁ = e₂ := by
     simp_all [Membership.mem, Grammar.get?]
 
 theorem parses_nonterm_inv {A : Nonterminal} {x : List Terminal}
@@ -217,12 +217,7 @@ theorem parses_unique : Parses (e, x) o → Parses (e, x) o' →
   case term_success => grind [Parses]
   case term_empty_fail => grind [Parses]
   case term_fail => grind [Parses]
-  case nonterm A e' x' o hRule hParses ih =>
-    cases hy'
-    case nonterm e'' hR'' hstep'' =>
-    have he'e'' : e' = e'' := by apply Grammar.rule_unique hRule hR''
-    subst he'e''
-    exact ih rfl hstep''
+  case nonterm A e' x' o hRule hParses ih => grind [Parses]
   case seq_success e₁ e₂ x₁ x₂ y'' hparse1 hparse2 ih1 ih2 =>
     simp only [Prod.mk.injEq] at hex
     obtain ⟨rfl, rfl⟩ := hex
