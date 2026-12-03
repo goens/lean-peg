@@ -9,8 +9,8 @@ namespace PEG.Extension.CoqNotation
 local infixr:65 " ⬝ " => Tree.seq
 local infixr:60 " ／ " => Tree.choice
 
-private abbrev tok := @Tree.term (Nonterminal × Template)
-private abbrev ref := @Tree.call (Nonterminal × Template)
+private abbrev tok : Terminal → Expr := Tree.term
+private abbrev ref : Nonterminal → Expr := Tree.call
 private abbrev snap := Template.snapshot
 
 private def chars (cs : List Char) : Expr :=

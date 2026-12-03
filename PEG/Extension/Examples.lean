@@ -49,7 +49,7 @@ private theorem loops_after_write (hloop : resolve g u = .call n) (x : List Term
 theorem snapshot_diverges (x : List Terminal) (o : Result) : ¬ Step original (.call `S) x o := by
   intro h
   cases h with
-  | call h => exact loops_after_write (g := original) (u := .snapshot `B) (n := `A) rfl x o h
+  | call h => exact loops_after_write (g := original) (u := Template.snapshot `B) (n := `A) rfl x o h
 
 /-- The same failure even in the sublanguage without snapshots. -/
 theorem live_call_diverges (g : Rules) (n : Nonterminal) (x : List Terminal) (o : Result) :
@@ -117,5 +117,41 @@ example (g : Rules) (ha : g `TypeName = .term 'a') :
 /-- Guarded live recursion remains admissible even at rank zero. -/
 example : Production.check [⟨`R, .choice (.seq (.term 'x') (.call `R)) .empty, ⟨0, true⟩⟩] = true := by
   decide
+
+/-- A scoped update may export a snapshot of a local change. The scope restores
+the selected production and preserves both the exported rule and the returned name. -/
+example (g : Rules) (tail : List Terminal) :
+    let producer : Expr := .seq (Expr.write `Local (.term 'n')) (.capture (.term 'q')) .right
+    let template : ResultTemplate := .choice (.extra .spelling) (.extra (.snapshot `Local))
+    ∃ h, Step g (.scope [`Local] (Expr.writeResult producer `Exported template)) ('q' :: tail)
+      (.hit ['q'] tail h (some ['q'])) ∧ h `Local = g `Local ∧
+        h `Exported = .choice (literal ['q']) (.term 'n') := by
+  let inner := install g `Local (.term 'n')
+  let exported := install inner `Exported (.choice (literal ['q']) (.term 'n'))
+  refine ⟨restore [`Local] g exported, ?_, rfl, rfl⟩
+  have produced : Step g (.seq (Expr.write `Local (.term 'n')) (.capture (.term 'q')) .right)
+      ('q' :: tail) (.hit ['q'] tail inner (some ['q'])) := .seqHit .write (.captureHit .termHit)
+  exact .scopeHit (.resultWrite (n := `Exported)
+    (u := .choice (.extra .spelling) (.extra (.snapshot `Local))) produced)
+
+/-- An empty spelling is a value and can be installed as a literal. -/
+example (g : Rules) (x : List Terminal) :
+    Step g (.writeResult (.capture .empty) `A (.extra .spelling)) x
+      (.hit [] x (install g `A .empty) (some [])) :=
+  .resultWrite (.captureHit .empty)
+
+/-- A successful producer that returns no spelling makes the update fail.
+A retried alternative sees the grammar from before that producer ran. -/
+example (g : Rules) (ha : g `A = .term 'a') :
+    let missing := Expr.writeResult (Expr.write `A (.term 'x')) `B (.extra .spelling)
+    Step g (.choice missing (.call `A)) ['a'] (.hit ['a'] [] g) :=
+  .choiceNext (.resultAbsent .write) (.call (ha ▸ Step.termHit))
+
+/-- Even a temporary change must respect its target's bound. The installed
+empty spelling could be used by a live call before the scope exits. -/
+example : Production.check [
+    ⟨`A, .term 'a', ⟨0, false⟩⟩,
+    ⟨`S, .scope [`A] (.seq (Expr.writeResult (.capture .empty) `A (.extra .spelling)) (.call `A)),
+      ⟨1, true⟩⟩] = false := by decide
 
 end PEG.Extension.Examples
