@@ -24,7 +24,7 @@ The proposed Lean commit has no active Hook constructor for μ and no ePEG WF ju
 
 Each name declares a rank and whether its production may match empty. A live call from a production before consuming input must go to a strictly lower rank. Copying a body by γ inherits its rank bound, so a production can extend its own snapshot. Sequencing permits unrestricted ranks in its right operand when success of the left operand consumes input. The checker also verifies all writes in both operands. A capture that can be empty needs a target that allows empty matches. These constraints imply that every successful parse preserves the signature. The termination proof orders calls by remaining input length, then rank, then expression size. A finite list of annotated productions can be checked before parsing. The immutable PEG scaffold requires both sequence operands to have finite WF witnesses. Its induction alone would exclude guarded live recursion such as `R ← 'x'; R / ε`, which the new checker accepts. [Checker and soundness proof](PEG/Extension/Termination.lean)
 
-The canonical Coq `Notation` port passes the checker, including the nullable pattern accumulator, the initially failing `Term`, and repeated extension of both. Repetition uses fresh right-recursive helpers or an immutable repetition production. The alphabet comes from the PoC where the canonical notes use ellipses. The theorem applies to this transcription. A smaller C `typedef` example checks capture, installation, and subsequent use. The archived ANSI C grammar uses path-qualified captures. Its correspondence with the scoped operators below remains open. [Coq certificate](PEG/Extension/CoqNotation.lean) · [C-style example and rollback checks](PEG/Extension/Examples.lean)
+The canonical Coq `Notation` port passes the checker, including the nullable pattern accumulator, the initially failing `Term`, and repeated extension of both. Repetition uses fresh right-recursive helpers or an immutable repetition production. The alphabet comes from the PoC where the canonical notes use ellipses. The theorem applies to this transcription. A smaller C `typedef` example checks capture, installation, and subsequent use. [Coq certificate](PEG/Extension/CoqNotation.lean) · [C-style example and rollback checks](PEG/Extension/Examples.lean)
 
 ### Returned spellings and scoped productions
 
@@ -35,6 +35,27 @@ A successful rule can return one spelling alongside the input it consumed. `capt
 The constrained C grammar recognizes block bodies with declarations followed by nested blocks. It includes `int`, typedef names, ordinary declarations, named and unnamed parameters, pointers, and parenthesized declarators. Each completed declarator updates type-name recognition immediately, including before the next comma. Block and parameter scopes restore the outer bindings. The example uses ASCII identifiers, reserves the two keywords `int` and `typedef`, and omits initializers, general statements, and C type checking. [Grammar, certificate, and test cases](PEG/Extension/Typedef.lean)
 
 Run `lake env lean PEG/Extension/Typedef.lean` to recheck the certificate and the positive and negative parser tests. For example, `Typedef.declaredName "(*Handler)(int argument)"` yields `some "Handler"`. The function `Typedef.accepts` checks whole block bodies, and `Typedef.accepts_iff` relates its answer to the operational semantics.
+
+### The ANSI C case study
+
+The port includes all 105 named productions of the PoC’s scoped C grammar. A typedef updates `type_name_token` at the end of each declarator. For example, the second declarator of `typedef int T, (*F)(T *);` can already use `T`. An ordinary declaration that reuses a visible typedef name hides it before the initializer. Members, labels and tags retain their separate namespaces. [Grammar and termination certificate](PEG/Extension/AnsiC.lean)
+
+Prototype parameters are local to the prototype. A function definition also needs the parameter bindings when its body starts. In `typedef int T; int (*f(int T))(T x) { return 0; }`, the second parameter list uses the outer typedef. Inside the body, `T` names the first parameter. The grammar snapshots the visible types at the end of the defining parameter list, restores the outer types for the rest of the declarator, and reinstates the snapshot for the body. Blocks restore their entry types on exit. [Scope and declarator tests](PEG/Extension/AnsiCTests.lean)
+
+The certificate covers termination on every finite input. The theorem `AnsiC.accepts_iff` relates whole-input recognition to a derivation in the ePEG semantics. The language target is the archived recognizer for preprocessed C, including its SQLite built-ins, GNU statement expressions and permissive declaration specifiers. As in the original grammar, block declarations precede statements. The port skips preprocessor lines and checks syntax. It expects macro expansion upstream and leaves C type checking to a later stage. Equivalence to an ISO C specification remains unproved.
+
+From this directory, parse a translation unit or a single production with
+
+```sh
+lake exe ansiC translation_unit ../Extensible-PEG_PoC/test/C/TranslUnit/translation_unit_Q.c
+lake exe ansiC declarator ../Extensible-PEG_PoC/test/C/Declarator/declarator_1.c
+```
+
+Run the whole-input corpus regression over both archives, including their SQLite amalgamations and shells, with
+
+```sh
+python3 tests/ansi_c_corpus.py ../Extensible-PEG_PoC/test/C ../C-parsing-for-Lean4/Tests
+```
 
 ### Relating the core to Figure 3
 

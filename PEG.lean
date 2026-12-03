@@ -6,3 +6,4 @@ import PEG.WellFormed
 import PEG.Extension.Examples
 import PEG.Extension.CoqNotation
 import PEG.Extension.Typedef
+import PEG.Extension.AnsiCTests

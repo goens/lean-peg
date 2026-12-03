@@ -8,3 +8,7 @@ name = "PEG"
 [[lean_exe]]
 name = "peg"
 root = "Main"
+
+[[lean_exe]]
+name = "ansiC"
+root = "CMain"
