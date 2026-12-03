@@ -1,0 +1,121 @@
+import PEG.Extension.Termination
+
+namespace PEG.Extension.Examples
+
+/-! A grammar accepted by the paper's local WF premises, with a single
+fixed update target and a snapshot as the entire update template. -/
+private def body : Expr := .seq (Expr.write `A (Template.snapshot `B)) (.call `A)
+
+private def original (n : Nonterminal) : Expr :=
+  if n = `A then .term 'a' else if n = `B then .call `A else if n = `S then body else .empty
+
+/-- Sufficient introduction rules from the paper on the witness fragment. Requiring both sides of a sequence proves its conditional
+premise for any Hook relation. A snapshot checks its source in the old grammar. -/
+private inductive LocalWF (g : Rules) : Expr → Prop where
+  | empty : LocalWF g .empty
+  | term : LocalWF g (.term c)
+  | call : LocalWF g (g n) → LocalWF g (.call n)
+  | seq : LocalWF g l → LocalWF g r → LocalWF g (.seq l r)
+  | writeCall : LocalWF g (.call src) → LocalWF g (Expr.write n (.call src))
+  | writeSnapshot : LocalWF g (.call src) → LocalWF g (Expr.write n (Template.snapshot src))
+
+private theorem local_wf : ∀ n, LocalWF original (original n) := by
+  have ha : LocalWF original (.call `A) := .call .term
+  have hb : LocalWF original (.call `B) := .call ha
+  intro n
+  unfold original
+  split
+  · exact .term
+  split
+  · exact ha
+  split
+  · exact .seq (.writeSnapshot hb) ha
+  · exact .empty
+
+private theorem no_self_call (loop : g n = .call n) (h : Step g (.call n) x o) : False := by
+  generalize he : Tree.call n = e at h
+  induction h <;> grind
+
+private theorem loops_after_write (hloop : resolve g u = .call n) (x : List Terminal)
+    (o : Result) : ¬ Step g (.seq (Expr.write n u) (.call n)) x o := by
+  intro h
+  cases h with
+  | seqHit first second | seqMissRight first second =>
+    cases first
+    exact no_self_call (g := install g n (resolve g u)) (by simpa [install] using hloop) second
+  | seqMissLeft first => cases first
+
+/-- No finite success or failure derivation exists, for any input. -/
+theorem snapshot_diverges (x : List Terminal) (o : Result) : ¬ Step original (.call `S) x o := by
+  intro h
+  cases h with
+  | call h => exact loops_after_write (g := original) (u := .snapshot `B) (n := `A) rfl x o h
+
+/-- The same failure even in the sublanguage without snapshots. -/
+theorem live_call_diverges (g : Rules) (n : Nonterminal) (x : List Terminal) (o : Result) :
+    ¬ Step g (.seq (Expr.write n (.call n)) (.call n)) x o :=
+  loops_after_write rfl x o
+
+example : LocalWF original (.seq (Expr.write `A (.call `A)) (.call `A)) :=
+  .seq (.writeCall (.call .term)) (.call .term)
+
+/-- No signature can certify this update together with the two initial bodies. -/
+theorem snapshot_rejected (s : Signature) (hg : Models s original) : False := by
+  have hb := (hg `B).2.1
+  change (s `A).rank + 1 ≤ (s `B).rank at hb
+  have hw := (Bool.and_eq_true_iff.mp (hg `S).1).1
+  change templateOK s `A (Template.snapshot `B) = true at hw
+  have hs := (of_decide_eq_true (Bool.and_eq_true_iff.mp hw).2).1
+  change (s `B).rank ≤ (s `A).rank at hs
+  omega
+
+/-! A small typedef-style extension. Capture a spelling, add it to the old
+type-name alternatives, then recognize it using the newly installed production. -/
+private def addSpelling : Expr :=
+  .write `TypeName (.choice (Template.snapshot `Spelling) (Template.snapshot `TypeName))
+
+private def typedefBody : Expr :=
+  .seq (.bind (.term 't') `Spelling) (.seq addSpelling (.call `TypeName))
+
+private def typedefRules : List Production := [
+  ⟨`TypeName, .term 'i', ⟨0, false⟩⟩,
+  ⟨`Spelling, .term 's', ⟨0, false⟩⟩,
+  ⟨`Decl, typedefBody, ⟨0, false⟩⟩]
+
+example : Production.check typedefRules = true := by decide
+
+example (x : List Terminal) : ∃ o, Step (Production.rules typedefRules) (.call `Decl) x o :=
+  Production.check_terminates (by decide) _ _
+
+example : ∃ g, Step (Production.rules typedefRules) (.call `Decl) ['t', 't']
+    (.hit ['t', 't'] [] g) ∧ g `TypeName = .choice (literal ['t']) (.term 'i') := by
+  let captured := install (Production.rules typedefRules) `Spelling (literal ['t'])
+  let updated := install captured `TypeName (.choice (literal ['t']) (.term 'i'))
+  refine ⟨updated, .call ?_, rfl⟩
+  change Step (Production.rules typedefRules) typedefBody _ _
+  have capture : Step (Production.rules typedefRules) (.bind (.term 't') `Spelling)
+      ['t', 't'] (.hit ['t'] ['t'] captured) := .bindHit .termHit
+  have write : Step captured addSpelling ['t'] (.hit [] ['t'] updated) := .write
+  have useName : Step updated (.call `TypeName) ['t'] (.hit ['t'] [] updated) :=
+    .call (.choiceHit (.seqHit .termHit .empty))
+  exact .seqHit capture (.seqHit write useName)
+
+/-- A speculative write followed by a terminal that can fail. -/
+private def speculative : Expr := .seq (Expr.write `TypeName (.term 'x')) (.term 'z')
+
+example (g : Rules) (ha : g `TypeName = .term 'a') :
+    Step g (.choice speculative (.seq (.neg speculative) (.call `TypeName))) ['a'] (.hit ['a'] [] g) := by
+  have miss : Step g speculative ['a'] .fail := .seqMissRight .write (.termMiss (by decide : 'z' ≠ 'a'))
+  exact .choiceNext miss (.seqHit (.negHit miss) (.call (ha ▸ Step.termHit)))
+
+/-- Lookahead over a successful write fails and discards the new state. -/
+example (g : Rules) (ha : g `TypeName = .term 'a') :
+    Step g (.choice (.neg (Expr.write `TypeName (.term 'x'))) (.call `TypeName))
+      ['a'] (.hit ['a'] [] g) :=
+  .choiceNext (.negMiss .write) (.call (ha ▸ Step.termHit))
+
+/-- Guarded live recursion remains admissible even at rank zero. -/
+example : Production.check [⟨`R, .choice (.seq (.term 'x') (.call `R)) .empty, ⟨0, true⟩⟩] = true := by
+  decide
+
+end PEG.Extension.Examples

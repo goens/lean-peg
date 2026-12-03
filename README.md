@@ -1,3 +1,35 @@
 # PEG
 
 A formalization of the paper ["Parsing expression grammars: a recognition-based syntactic foundation", by Brian Ford](https://dl.acm.org/doi/10.1145/964001.964011)
+
+## Termination of single-target ePEGs
+
+The extension formalizes the proposed unscoped calculus. A write `μ(A ↦ u)` consumes nothing and installs `resolve Γ u` at `A`. Within a template, `γ(B)` copies the current production of `B`. An ordinary occurrence of `B` remains a live call. A successful `δ(e,A)` installs the exact matched literal in the grammar returned by `e`. Failure and lookahead restore the entry grammar. The relation is deterministic, including its output grammar. [Checked core](PEG/Extension/Core.lean) · [Core proposal, commit 933552d](https://github.com/opencompl/Extensible-PEG_PoC/blob/933552dd2f24eedb1b9b0256b794460abae763b9/EPEG/Core.lean#L160-L186)
+
+### Why the paper's well-formedness rule fails
+
+```text
+A ← 'a'
+B ← A
+S ← μ(A ↦ γ(B)) ; A
+```
+
+Initially a call to either `A` or `B` reaches the literal. The paper's local mutation premise checks the replacement in this initial grammar. The update copies the syntax of `B`'s production, which is the live call `A`. The resulting production is `A ← A`. Any finite derivation for the next call would need a strictly smaller derivation of the same judgment. This holds for success and failure on every input. An even smaller witness drops `B` and writes the live call `A` directly. In Figure 3 notation this is `μ(ε, {A ↦ A}) ; A`, so the direct witness also avoids the printed WF table's ambiguity between ν and γ. [Checked witnesses](PEG/Extension/Examples.lean)
+
+The historical Nitpick witness attacks a different step of the paper's proof. For `N ← !δ(ε,N)`, the abstract bind rule gives the *name* `N` possible empty success, while its snapshotted *body* can only fail. This falsifies equality of abstract outcomes across elimination. Even equality of the whole Hook relation across a parse is too strong. With `X ← 'x'` and a production containing `μ(ε,{X ↦ ε})`, Hook initially allows consuming success for `X`. After that write, the current body and the only possible replacement are both ε. [Recorded Nitpick model](https://github.com/goens/epeg_isabelle/blob/2ee16656ce7659386380c62b04184553b538070b/EPEG.thy#L309-L318)
+
+The proposed Lean commit has no active Hook constructor for μ and no ePEG WF judgment. Its successful write always consumes zero. Its `bind_update_f` constructor also takes failure of the captured expression as its premise. The paper uses consuming success there, since a nonempty captured literal can subsequently fail to match. The counterexample above tests the paper's local WF rule applied to the corrected core.
+
+### A sufficient static check
+
+Each name declares a rank and whether its production may match empty. A live call from a production before consuming input must go to a strictly lower rank. Copying a body by γ inherits its rank bound, so a production can extend its own snapshot. Sequencing permits unrestricted ranks in its right operand when success of the left operand consumes input. The checker also verifies all writes in both operands. A capture that can be empty needs a target that allows empty matches. These constraints imply that every successful parse preserves the signature. The termination proof orders calls by remaining input length, then rank, then expression size. A finite list of annotated productions can be checked before parsing. The immutable PEG scaffold requires both sequence operands to have finite WF witnesses. Its induction alone would exclude guarded live recursion such as `R ← 'x'; R / ε`, which the new checker accepts. [Checker and soundness proof](PEG/Extension/Termination.lean)
+
+The canonical Coq `Notation` port passes the checker, including the nullable pattern accumulator, the initially failing `Term`, and repeated extension of both. Repetition uses fresh right-recursive helpers or an immutable repetition production. The alphabet comes from the PoC where the canonical notes use ellipses. The theorem applies to this transcription. A smaller C `typedef` example checks capture, installation, and subsequent use. The full ANSI C grammar uses scope-qualified captures and still needs a scoping invariant. [Coq certificate](PEG/Extension/CoqNotation.lean) · [C-style example and rollback checks](PEG/Extension/Examples.lean)
+
+### Relating the core to Figure 3
+
+- Both the cited Lean commit and the Isabelle `Mod` rule use a free template `e` where the conclusion names `u`. This permits the same write to produce different grammars. The core resolves the actual argument `u`.
+- The checked semantics reads snapshots in the grammar at the write. Translating a guarded singleton update as `e ; μ(A ↦ u)` therefore sees successful changes made by `e`. This follows the appendix and the PoC interpreter. Figure 3's printed Mod rule consults the pre-guard grammar, and its printed Bind rule also discards other changes made by its operand.
+- Figure 3 resolves a simultaneous batch against one grammar. For example, with `A ← 'a'`, a batch `{A ↦ 'b', B ↦ γ(A)}` installs `'a'` at `B`. Two core writes in that order install `'b'`. Translating batches requires preserving their common snapshot. Dynamic targets ν and lexical scope also need their own semantics.
+
+Run `lake build` here to check the proofs and examples. Run `lake exe peg` to execute the certificate check for the Coq grammar.
