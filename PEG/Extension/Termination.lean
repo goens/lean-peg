@@ -1,4 +1,5 @@
 import PEG.Extension.Core
+import Std.Data.HashMap.Lemmas
 
 namespace PEG.Extension
 
@@ -239,71 +240,96 @@ theorem Step.preserves (h : Step g e x o) (hg : Models s g) (he : exprOK s e = t
       simpa [this] using hn
     | cons => simp
 
-/-- Evaluate any certified expression on finite input and produce its derivation.
-The signature is checked before parsing. -/
-def parse (s : Signature) (g : Rules) (e : Expr) (x : List Terminal)
-    (hg : Models s g) (he : exprOK s e = true) : {o // Step g e x o} := by
+/-- The evaluator can carry a persistent production table while deriving steps
+in the original function-valued semantics. -/
+private structure Store (σ : Type) where
+  view : σ → Rules
+  put : σ → Nonterminal → Expr → σ
+  close : List Nonterminal → σ → σ → σ
+  view_put : ∀ g n e, view (put g n e) = install (view g) n e
+  view_close : ∀ ns g h, view (close ns g h) = restore ns (view g) (view h)
+
+private inductive Stored (σ : Type) where
+  | fail
+  | hit (matched rest : List Terminal) (state : σ) (value : Option Spelling)
+
+private def Stored.view (s : Store σ) : Stored σ → Result
+  | .fail => .fail
+  | .hit p y g v => .hit p y (s.view g) v
+
+private def parseStored (store : Store σ) (s : Signature) (g : σ) (e : Expr) (x : List Terminal)
+    (hg : Models s (store.view g)) (he : exprOK s e = true) :
+    {o // Step (store.view g) e x (Stored.view store o)} := by
   cases e with
-  | empty => exact ⟨_, .empty⟩
+  | empty => exact ⟨.hit [] x g none, .empty⟩
   | term c =>
     cases x with
-    | nil => exact ⟨_, .termEnd⟩
+    | nil => exact ⟨.fail, .termEnd⟩
     | cons d ds =>
       by_cases h : c = d
-      · subst d; exact ⟨_, .termHit⟩
-      · exact ⟨_, .termMiss h⟩
+      · subst d; exact ⟨.hit [c] ds g none, .termHit⟩
+      · exact ⟨.fail, .termMiss h⟩
   | call n =>
     have bound := (hg n).2.1
-    obtain ⟨o, h⟩ := parse s g (g n) x hg (hg n).1
+    obtain ⟨o, h⟩ := parseStored store s g (store.view g n) x hg (hg n).1
     exact ⟨o, .call h⟩
   | seq l r k =>
     obtain ⟨hl, hr⟩ := Bool.and_eq_true_iff.mp he
-    obtain ⟨o, first⟩ := parse s g l x hg hl
+    obtain ⟨o, first⟩ := parseStored store s g l x hg hl
     cases o with
-    | fail => exact ⟨_, .seqMissLeft first⟩
-    | hit p y g₁ =>
+    | fail => exact ⟨.fail, .seqMissLeft first⟩
+    | hit p y g₁ v =>
       obtain ⟨hp, hg₁, hn⟩ := first.preserves hg hl
-      obtain ⟨o, second⟩ := parse s g₁ r y hg₁ hr
+      obtain ⟨o, second⟩ := parseStored store s g₁ r y hg₁ hr
       cases o with
-      | fail => exact ⟨_, .seqMissRight first second⟩
-      | hit => exact ⟨_, .seqHit first second⟩
+      | fail => exact ⟨.fail, .seqMissRight first second⟩
+      | hit q z g₂ w => exact ⟨.hit (p ++ q) z g₂ (k.select v w), .seqHit first second⟩
   | choice l r =>
     obtain ⟨hl, hr⟩ := Bool.and_eq_true_iff.mp he
-    obtain ⟨o, first⟩ := parse s g l x hg hl
+    obtain ⟨o, first⟩ := parseStored store s g l x hg hl
     cases o with
-    | hit => exact ⟨_, .choiceHit first⟩
+    | hit p y g₁ v => exact ⟨.hit p y g₁ v, .choiceHit first⟩
     | fail =>
-      obtain ⟨o, second⟩ := parse s g r x hg hr
+      obtain ⟨o, second⟩ := parseStored store s g r x hg hr
       exact ⟨o, .choiceNext first second⟩
   | neg body =>
-    obtain ⟨o, h⟩ := parse s g body x hg he
+    obtain ⟨o, h⟩ := parseStored store s g body x hg he
     cases o with
-    | fail => exact ⟨_, .negHit h⟩
-    | hit => exact ⟨_, .negMiss h⟩
+    | fail => exact ⟨.hit [] x g none, .negHit h⟩
+    | hit => exact ⟨.fail, .negMiss h⟩
   | bind body n =>
-    obtain ⟨o, h⟩ := parse s g body x hg (Bool.and_eq_true_iff.mp he).1
+    obtain ⟨o, h⟩ := parseStored store s g body x hg (Bool.and_eq_true_iff.mp he).1
     cases o with
-    | fail => exact ⟨_, .bindMiss h⟩
-    | hit => exact ⟨_, .bindHit h⟩
+    | fail => exact ⟨.fail, .bindMiss h⟩
+    | hit p y g₁ v =>
+      exact ⟨.hit p y (store.put g₁ n (literal p)) v, by
+        simpa only [Stored.view, store.view_put] using Step.bindHit (n := n) h⟩
   | capture e =>
-    obtain ⟨o, h⟩ := parse s g e x hg he
+    obtain ⟨o, h⟩ := parseStored store s g e x hg he
     cases o with
-    | fail => exact ⟨_, .captureMiss h⟩
-    | hit => exact ⟨_, .captureHit h⟩
+    | fail => exact ⟨.fail, .captureMiss h⟩
+    | hit p y g₁ _ => exact ⟨.hit p y g₁ (some p), .captureHit h⟩
   | scope ns e =>
-    obtain ⟨o, h⟩ := parse s g e x hg he
+    obtain ⟨o, h⟩ := parseStored store s g e x hg he
     cases o with
-    | fail => exact ⟨_, .scopeMiss h⟩
-    | hit => exact ⟨_, .scopeHit h⟩
+    | fail => exact ⟨.fail, .scopeMiss h⟩
+    | hit p y g₁ v =>
+      exact ⟨.hit p y (store.close ns g g₁) v, by
+        simpa only [Stored.view, store.view_close] using Step.scopeHit (ns := ns) h⟩
   | onResult e act =>
-    obtain ⟨o, h⟩ := parse s g e x hg (Bool.and_eq_true_iff.mp he).1
+    obtain ⟨o, h⟩ := parseStored store s g e x hg (Bool.and_eq_true_iff.mp he).1
     cases o with
-    | fail => exact ⟨_, .resultMiss h⟩
+    | fail => exact ⟨.fail, .resultMiss h⟩
     | hit p y g₁ value =>
       cases value with
-      | none => exact ⟨_, .resultAbsent h⟩
-      | some v => exact ⟨_, .resultWrite h⟩
-  | extra a => exact ⟨_, .write⟩
+      | none => exact ⟨.fail, .resultAbsent h⟩
+      | some v =>
+        let updated := store.put g₁ act.1 (resolveWith (resultLeaf (store.view g₁) v) act.2)
+        exact ⟨.hit p y updated (some v), by
+          simpa only [updated, Stored.view, store.view_put] using Step.resultWrite (n := act.1) (u := act.2) h⟩
+  | extra a =>
+    exact ⟨.hit [] x (store.put g a.1 (resolve (store.view g) a.2)) none, by
+      simpa only [Stored.view, store.view_put] using Step.write (g := store.view g) (x := x) (n := a.1) (u := a.2)⟩
 termination_by (x.length, (exprProfile s e).rank, sizeOf e)
 decreasing_by
   all_goals subst_vars
@@ -312,6 +338,13 @@ decreasing_by
   all_goals try omega
   · by_cases hn : (exprProfile s l).nullable = true <;> simp_all [exprProfile] <;> omega
   · cases p <;> simp_all <;> omega
+
+/-- Evaluate any certified expression on finite input and produce its derivation. -/
+def parse (s : Signature) (g : Rules) (e : Expr) (x : List Terminal)
+    (hg : Models s g) (he : exprOK s e = true) : {o // Step g e x o} :=
+  let store : Store Rules := ⟨id, install, restore, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
+  let result := parseStored store s g e x hg he
+  ⟨result.val.view store, result.property⟩
 
 theorem terminates (s : Signature) (g : Rules) (e : Expr) (x : List Terminal)
     (hg : Models s g) (he : exprOK s e = true) : ∃ o, Step g e x o :=
@@ -353,10 +386,58 @@ theorem check_models {ds : List Production} (hc : check ds = true) :
     simpa only [rules, h, Option.map_some, Option.getD_some, heq] using
       And.intro hw (of_decide_eq_true hp)
 
+private abbrev Table := Std.HashMap Nonterminal Expr
+
+private def lookup (g : Table) : Rules := fun n => g[n]?.getD .empty
+
+private theorem lookup_insert (g : Table) (n : Nonterminal) (e : Expr) :
+    lookup (g.insert n e) = install (lookup g) n e := by
+  funext k
+  simp only [lookup, install, Std.HashMap.getElem?_insert]
+  by_cases h : k = n
+  · subst k; simp
+  · simp [h, Ne.symm h]
+
+private def closeTable (ns : List Nonterminal) (entry after : Table) : Table :=
+  ns.foldr (fun n g => g.insert n (lookup entry n)) after
+
+private theorem lookup_close (ns : List Nonterminal) (entry after : Table) :
+    lookup (closeTable ns entry after) = restore ns (lookup entry) (lookup after) := by
+  induction ns with
+  | nil => funext k; simp [closeTable, restore]
+  | cons n ns ih =>
+    funext k
+    change lookup ((closeTable ns entry after).insert n _) k = _
+    rw [lookup_insert, ih]
+    by_cases h : k = n <;> simp [install, restore, h]
+
+private def asTable (ds : List Production) : Table :=
+  ds.foldr (fun d g => g.insert d.name d.body) ∅
+
+private theorem lookup_table (ds : List Production) : lookup (asTable ds) = rules ds := by
+  induction ds with
+  | nil => funext k; simp [asTable, lookup, rules, find]
+  | cons d ds ih =>
+    funext k
+    change lookup ((asTable ds).insert d.name d.body) k = _
+    rw [lookup_insert, ih]
+    by_cases h : d.name = k
+    · simp [install, rules, find, h]
+    · simp [install, rules, find, h, Ne.symm h]
+
+/-- Run the same certified evaluator with a finite table. Updating a typedef
+or closing a scope keeps lookups of unrelated productions constant-sized. -/
+def parseExpr (ds : List Production) (hc : check ds = true) (e : Expr) (x : List Terminal)
+    (he : exprOK (signature ds) e = true) : {o // Step (rules ds) e x o} :=
+  let store : Store Table := ⟨lookup, Std.HashMap.insert, closeTable, lookup_insert, lookup_close⟩
+  let hg : Models (signature ds) (lookup (asTable ds)) := lookup_table ds ▸ check_models hc
+  let result := parseStored store (signature ds) (asTable ds) e x hg he
+  ⟨result.val.view store, by simpa only [store, lookup_table] using result.property⟩
+
 /-- Evaluate a named production in a certified grammar, with its big-step derivation. -/
 def parseCall (ds : List Production) (hc : check ds = true) (n : Nonterminal) (x : List Terminal) :
     {o // Step (rules ds) (.call n) x o} :=
-  parse (signature ds) (rules ds) (.call n) x (check_models hc) rfl
+  parseExpr ds hc (.call n) x rfl
 
 theorem check_terminates {ds : List Production} (hc : check ds = true)
     (n : Nonterminal) (x : List Terminal) : ∃ o, Step (rules ds) (.call n) x o :=
