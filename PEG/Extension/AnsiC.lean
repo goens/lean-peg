@@ -306,7 +306,7 @@ theorem accepts_iff (input : String) (start : Nonterminal)
   let parsed := Production.parseExpr grammar certified (entry start) input.toList rfl
   have h := parsed.property
   unfold accepts recognize
-  rw [if_pos known]
+  rw [ite_eq_left known]
   generalize parsed.val = o at h ⊢
   constructor
   · intro done

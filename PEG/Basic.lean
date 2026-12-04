@@ -116,11 +116,10 @@ theorem ParsingExpr.Equiv_trans [G : Grammar] (e₁ e₂ e₃ : ParsingExpr) :
   ParsingExpr.Equiv e₁ e₂ →  ParsingExpr.Equiv e₂ e₃ →
   ParsingExpr.Equiv e₁ e₃ := by grind [ParsingExpr.Equiv]
 
-instance [G : Grammar] : Equivalence ParsingExpr.Equiv where
+theorem ParsingExpr.Equivalence [G : Grammar] : Equivalence ParsingExpr.Equiv where
   refl := ParsingExpr.Equiv_refl
   trans := @ParsingExpr.Equiv_trans G
   symm := @ParsingExpr.Equiv_symm G
-
 
 variable {x₁ x₂ x y y' : List Terminal}
 variable {n n₁ n₂ : Nat}
