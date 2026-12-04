@@ -17,8 +17,8 @@ private def linked (leaf : α → Bool) (action : β → Bool) : Tree α β → 
   | .empty | .term _ => true
 
 #guard (grammar.map Production.name).Nodup
-#guard grammar.all fun d => linked (fun (n, t) => defined n && linked defined Empty.elim t)
-  (fun (n, t) => defined n && linked (fun | .spelling => true | .snapshot k => defined k) Empty.elim t) d.body
+#guard grammar.all fun d => linked (Update.check (fun n t => defined n && linked defined Empty.elim t))
+  (Update.check (fun n t => defined n && linked (fun | .spelling => true | .snapshot k => defined k) Empty.elim t)) d.body
 
 -- The full declarator, including its arguments, returns the declared spelling.
 #guard (match recognize `declarator " (*Handler)(int (*callback)(int arg)) " with

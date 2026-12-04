@@ -1,4 +1,4 @@
-import PEG.Extension.Termination
+import PEG.Extension.Bounded
 
 namespace PEG.Extension.Examples
 
@@ -153,5 +153,66 @@ example : Production.check [
     ⟨`A, .term 'a', ⟨0, false⟩⟩,
     ⟨`S, .scope [`A] (.seq (Expr.writeResult (.capture .empty) `A (.extra .spelling)) (.call `A)),
       ⟨1, true⟩⟩] = false := by decide
+
+/-! Reflection reads both the target and the template in the grammar at the
+write. Changing the slot later cannot retarget the call already installed. -/
+private def byName : Expr := .update (.nu `slot) (.extra (.nu `slot))
+private def named : Rules := install (fun _ => .empty) `slot (literal ['A'])
+
+/-- Starting with the input spelling A in the slot, μ(ν(slot) ↦ ν(slot))
+installs A ← A. The next call has no finite derivation, on any input. -/
+theorem reflected_self_call_diverges (x : List Terminal) (o : Result) :
+    ¬ Step named (.seq byName (.call `A)) x o := by
+  intro h
+  cases h with
+  | seqHit first second | seqMissRight first second =>
+    cases first with
+    | reflectedWrite _ hr =>
+      change some (`A, (Tree.call `A : Expr)) = _ at hr
+      cases hr
+      exact no_self_call (by simp [install]) second
+  | seqMissLeft first =>
+    cases first with
+    | reflectedInvalid _ hr => contradiction
+
+private def complete (g : Production.Table) (e : Expr) (x : String) : Option Bool :=
+  (parseBounded Production.tableStore 100 g e x.toList).map fun r =>
+    match r.val with
+    | .hit _ rest _ _ => rest.isEmpty
+    | .fail => false
+
+private def names : Production.Table := .ofList [
+  (`slot, literal ['A']), (`A, .term 'a'), (`B, .term 'b'), (`bad, .choice .empty .empty)]
+private def aliasA := Expr.update (.fixed `Alias) (.extra (.nu `slot))
+private def putX := Expr.update (.nu `slot) (.term 'x')
+
+-- Scope restores the decoded target A while preserving the alias installed inside.
+#guard complete names (.seq (.scope [`A] (.seq aliasA (.seq putX (.call `Alias)))) (.call `Alias)) "xa" == some true
+-- Rebinding the slot to B leaves the installed call to A intact.
+#guard complete names (.seq aliasA (.seq (.bind (.term 'B') `slot) (.call `Alias))) "Ba" == some true
+
+private def postTarget : Expr :=
+  Expr.updateResult (.capture (.bind (.term 'B') `slot)) (.nu `slot)
+    (.choice (.extra (.plain .spelling)) (.extra (.nu `slot)))
+-- The producer changes both the target and the name spliced into the template.
+example : ∃ after, Step named postTarget ['B'] (.hit ['B'] [] after (some ['B'])) ∧
+    after `B = .choice (literal ['B']) (.call `B) :=
+  ⟨_, .reflectedResult rfl (.captureHit (.bindHit .termHit)) rfl, rfl⟩
+
+#guard complete names (.seq postTarget (.call `B)) "BB" == some true
+
+private def invalidResult := Expr.updateResult (.capture putX) (.fixed `Alias)
+  (.choice (.term 'z') (.extra (.nu `bad)))
+-- A malformed reference invalidates the entire template, including in an
+-- unchosen alternative. The fallback sees A's production from before the producer.
+#guard complete names (.choice invalidResult (.call `A)) "a" == some true
+#guard complete names (.update (.nu `bad) .empty) "" == some false
+#guard complete names (.update (.nu `unset) .empty) "" == some false
+#guard complete names (.updateResult .empty (.nu `slot) .empty) "" == some false
+#guard complete names (.choice (.seq putX (.neg .empty)) (.call `A)) "a" == some true
+
+example (s : Signature) : exprOK s (.choice .empty aliasA) = false := rfl
+example (s : Signature) : exprOK s postTarget = false := rfl
+example (s : Signature) : exprOK s byName = false := rfl
 
 end PEG.Extension.Examples

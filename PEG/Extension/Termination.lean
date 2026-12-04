@@ -98,9 +98,13 @@ def resultProfile (s : Signature) : ResultRef → Profile
   | .snapshot n => s n
   | .spelling => ⟨0, true⟩
 
+def Update.check (test : Nonterminal → Tree α → Bool) : Update α → Bool
+  | .fixed n u => test n u
+  | .reflected _ => false
+
 abbrev exprOK (s : Signature) : Expr → Bool :=
-  writesOK s (fun _ => ⟨0, true⟩) (fun (n, u) => templateOK s n u)
-    (fun (n, u) => checkTemplate s (resultProfile s) n u)
+  writesOK s (fun _ => ⟨0, true⟩) (Update.check (templateOK s))
+    (Update.check (checkTemplate s (resultProfile s)))
 
 def Models (s : Signature) (g : Rules) : Prop :=
   ∀ n, exprOK s (g n) = true ∧ (exprProfile s (g n)).Fits (s n)
@@ -193,6 +197,8 @@ theorem Step.preserves (h : Step g e x o) (hg : Models s g) (he : exprOK s e = t
   induction h with
   | empty => exact ⟨rfl, hg, fun _ => rfl⟩
   | write => exact ⟨rfl, models_write hg (fun n => (hg n).2) (fun n => (hg n).1) he, fun _ => rfl⟩
+  | reflectedWrite | reflectedInvalid => contradiction
+  | reflectedResult | reflectedResultInvalid => simp [exprOK, writesOK, Update.check] at he
   | termHit => exact ⟨rfl, hg, by simp⟩
   | termMiss | termEnd | seqMissLeft | seqMissRight | negMiss | bindMiss
   | captureMiss | scopeMiss | resultMiss | resultAbsent => trivial
@@ -242,18 +248,18 @@ theorem Step.preserves (h : Step g e x o) (hg : Models s g) (he : exprOK s e = t
 
 /-- The evaluator can carry a persistent production table while deriving steps
 in the original function-valued semantics. -/
-private structure Store (σ : Type) where
+structure Store (σ : Type) where
   view : σ → Rules
   put : σ → Nonterminal → Expr → σ
   close : List Nonterminal → σ → σ → σ
   view_put : ∀ g n e, view (put g n e) = install (view g) n e
   view_close : ∀ ns g h, view (close ns g h) = restore ns (view g) (view h)
 
-private inductive Stored (σ : Type) where
+inductive Stored (σ : Type) where
   | fail
   | hit (matched rest : List Terminal) (state : σ) (value : Option Spelling)
 
-private def Stored.view (s : Store σ) : Stored σ → Result
+def Stored.view (s : Store σ) : Stored σ → Result
   | .fail => .fail
   | .hit p y g v => .hit p y (s.view g) v
 
@@ -324,12 +330,18 @@ private def parseStored (store : Store σ) (s : Signature) (g : σ) (e : Expr) (
       cases value with
       | none => exact ⟨.fail, .resultAbsent h⟩
       | some v =>
-        let updated := store.put g₁ act.1 (resolveWith (resultLeaf (store.view g₁) v) act.2)
-        exact ⟨.hit p y updated (some v), by
-          simpa only [updated, Stored.view, store.view_put] using Step.resultWrite (n := act.1) (u := act.2) h⟩
+        cases act with
+        | reflected op => simp [exprOK, writesOK, Update.check] at he
+        | fixed n u =>
+          let updated := store.put g₁ n (resolveWith (resultLeaf (store.view g₁) v) u)
+          exact ⟨.hit p y updated (some v), by
+            simpa only [updated, Stored.view, store.view_put] using Step.resultWrite (n := n) (u := u) h⟩
   | extra a =>
-    exact ⟨.hit [] x (store.put g a.1 (resolve (store.view g) a.2)) none, by
-      simpa only [Stored.view, store.view_put] using Step.write (g := store.view g) (x := x) (n := a.1) (u := a.2)⟩
+    cases a with
+    | reflected op => contradiction
+    | fixed n u =>
+      exact ⟨.hit [] x (store.put g n (resolve (store.view g) u)) none, by
+        simpa only [Stored.view, store.view_put] using Step.write (reflection := true) (g := store.view g) (x := x) (n := n) (u := u)⟩
 termination_by (x.length, (exprProfile s e).rank, sizeOf e)
 decreasing_by
   all_goals subst_vars
@@ -386,9 +398,9 @@ theorem check_models {ds : List Production} (hc : check ds = true) :
     simpa only [rules, h, Option.map_some, Option.getD_some, heq] using
       And.intro hw (of_decide_eq_true hp)
 
-private abbrev Table := Std.HashMap Nonterminal Expr
+abbrev Table := Std.HashMap Nonterminal Expr
 
-private def lookup (g : Table) : Rules := fun n => g[n]?.getD .empty
+def lookup (g : Table) : Rules := fun n => g[n]?.getD .empty
 
 private theorem lookup_insert (g : Table) (n : Nonterminal) (e : Expr) :
     lookup (g.insert n e) = install (lookup g) n e := by
@@ -425,14 +437,16 @@ private theorem lookup_table (ds : List Production) : lookup (asTable ds) = rule
     · simp [install, rules, find, h]
     · simp [install, rules, find, h, Ne.symm h]
 
+def tableStore : Store Table := ⟨lookup, Std.HashMap.insert, closeTable, lookup_insert, lookup_close⟩
+
 /-- Run the same certified evaluator with a finite table. Updating a typedef
 or closing a scope keeps lookups of unrelated productions constant-sized. -/
 def parseExpr (ds : List Production) (hc : check ds = true) (e : Expr) (x : List Terminal)
     (he : exprOK (signature ds) e = true) : {o // Step (rules ds) e x o} :=
-  let store : Store Table := ⟨lookup, Std.HashMap.insert, closeTable, lookup_insert, lookup_close⟩
+  let store := tableStore
   let hg : Models (signature ds) (lookup (asTable ds)) := lookup_table ds ▸ check_models hc
   let result := parseStored store (signature ds) (asTable ds) e x hg he
-  ⟨result.val.view store, by simpa only [store, lookup_table] using result.property⟩
+  ⟨result.val.view store, by simpa only [store, tableStore, lookup_table] using result.property⟩
 
 /-- Evaluate a named production in a certified grammar, with its big-step derivation. -/
 def parseCall (ds : List Production) (hc : check ds = true) (n : Nonterminal) (x : List Terminal) :

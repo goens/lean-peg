@@ -7,3 +7,5 @@ import PEG.Extension.Examples
 import PEG.Extension.CoqNotation
 import PEG.Extension.Typedef
 import PEG.Extension.AnsiCTests
+import PEG.Extension.Conservativity
+import PEG.Extension.Metacircular
